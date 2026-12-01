@@ -21,6 +21,7 @@ export default function Dashboard({
   onOpenReceipt,
 }) {
   const greeting = getGreeting();
+  const recentReceipts = Array.isArray(stats?.recentReceipts) ? stats.recentReceipts : [];
 
   return (
     <div className="space-y-6">
@@ -104,7 +105,7 @@ export default function Dashboard({
 
         {loading ? (
           <div className="p-8 text-center text-sm text-[#64726A]">Loading recent receipts...</div>
-        ) : stats.recentReceipts.length === 0 ? (
+        ) : recentReceipts.length === 0 ? (
           <div className="p-10 text-center">
             <div className="w-12 h-12 rounded-2xl bg-[#E6F2EB] text-[#16422C] flex items-center justify-center mx-auto mb-3">
               <ReceiptText className="w-6 h-6" />
@@ -124,7 +125,7 @@ export default function Dashboard({
           </div>
         ) : (
           <div className="divide-y divide-[#F0EDE5]">
-            {stats.recentReceipts.map((r) => (
+            {recentReceipts.map((r) => (
               <div
                 key={r.id}
                 className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#FAF8F2]/70 transition-colors"
