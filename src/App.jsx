@@ -1,28 +1,25 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import Header from './components/Header';
 import Dashboard from './components/Dashboard';
 import CreateReceiptForm from './components/CreateReceiptForm';
 import ReceiptPreview from './components/ReceiptPreview';
 import ReceiptHistory from './components/ReceiptHistory';
-import { api } from './utils/api';
+import {
+  api,
+  computeStatsFromReceipts,
+  filterReceipts,
+  nextReceiptNumberFromList,
+} from './utils/api';
 import { generateReceiptPdf } from './utils/generateReceiptPdf';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'create' | 'history' | 'preview'
   const [previousTab, setPreviousTab] = useState('dashboard');
-  const [stats, setStats] = useState({
-    totalReceipts: 0,
-    todaysReceipts: 0,
-    totalBillingAmount: 0,
-    recentReceipts: [],
-  });
-  const [statsLoading, setStatsLoading] = useState(true);
+  const [allReceipts, setAllReceipts] = useState([]);
+  const [dbLoading, setDbLoading] = useState(true);
 
-  const [receipts, setReceipts] = useState([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
   const [filters, setFilters] = useState({ search: '', status: 'All', date: '' });
 
-  const [nextReceiptNumber, setNextReceiptNumber] = useState('');
   const [editingReceipt, setEditingReceipt] = useState(null);
   const [selectedReceipt, setSelectedReceipt] = useState(null);
   const [justCreated, setJustCreated] = useState(false);
@@ -30,58 +27,40 @@ export default function App() {
   const [formError, setFormError] = useState('');
   const [globalError, setGlobalError] = useState('');
 
-  const loadStats = useCallback(async () => {
-    setStatsLoading(true);
-    try {
-      const data = await api.getStats();
-      setStats(data);
-      setGlobalError('');
-    } catch (err) {
-      setGlobalError('Unable to connect to the Saarthi Billing server. Make sure the backend is running.');
-    } finally {
-      setStatsLoading(false);
-    }
-  }, []);
-
-  const loadNextNumber = useCallback(async () => {
-    try {
-      const data = await api.getNextReceiptNumber();
-      setNextReceiptNumber(data.receiptNumber);
-    } catch {
-      // handled by globalError if server is down
-    }
-  }, []);
-
-  const loadHistory = useCallback(async (activeFilters) => {
-    setHistoryLoading(true);
-    try {
-      const data = await api.listReceipts(activeFilters);
-      setReceipts(data.receipts || []);
-    } catch (err) {
-      setGlobalError(err.message);
-    } finally {
-      setHistoryLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    loadStats();
-    loadNextNumber();
-  }, [loadStats, loadNextNumber]);
+    setDbLoading(true);
+    const unsubscribe = api.subscribeReceipts(
+      (list) => {
+        setAllReceipts(list);
+        setGlobalError('');
+        setDbLoading(false);
+      },
+      (err) => {
+        setGlobalError(
+          err?.message ||
+            'Unable to connect to Firebase Firestore. Check your connection and Firestore security rules.'
+        );
+        setDbLoading(false);
+      }
+    );
 
-  useEffect(() => {
-    if (activeTab === 'history') {
-      loadHistory(filters);
-    }
-  }, [activeTab, filters, loadHistory]);
+    return () => unsubscribe();
+  }, []);
+
+  const stats = useMemo(() => computeStatsFromReceipts(allReceipts), [allReceipts]);
+  const nextReceiptNumber = useMemo(
+    () => nextReceiptNumberFromList(allReceipts),
+    [allReceipts]
+  );
+  const receipts = useMemo(
+    () => filterReceipts(allReceipts, filters),
+    [allReceipts, filters]
+  );
 
   function handleNavigate(tab) {
     setFormError('');
     if (tab !== 'create') {
       setEditingReceipt(null);
-    }
-    if (tab === 'create' && !editingReceipt) {
-      loadNextNumber();
     }
     setActiveTab(tab);
   }
@@ -89,7 +68,6 @@ export default function App() {
   function handleNewReceipt() {
     setEditingReceipt(null);
     setFormError('');
-    loadNextNumber();
     setActiveTab('create');
   }
 
@@ -129,7 +107,6 @@ export default function App() {
       } catch (pdfErr) {
         console.error('PDF generation failed:', pdfErr);
       }
-      await Promise.all([loadStats(), loadNextNumber()]);
     } catch (err) {
       setFormError(err.message || 'Failed to save receipt.');
     } finally {
@@ -138,8 +115,15 @@ export default function App() {
   }
 
   async function handleDeleteReceipt(id) {
-    await api.deleteReceipt(id);
-    await Promise.all([loadHistory(filters), loadStats(), loadNextNumber()]);
+    try {
+      await api.deleteReceipt(id);
+      if (selectedReceipt?.id === id) {
+        setSelectedReceipt(null);
+      }
+      setGlobalError('');
+    } catch (err) {
+      setGlobalError(err.message || 'Failed to delete receipt from database.');
+    }
   }
 
   const navHighlight = activeTab === 'preview' ? previousTab : activeTab;
@@ -162,7 +146,7 @@ export default function App() {
         {activeTab === 'dashboard' && (
           <Dashboard
             stats={stats}
-            loading={statsLoading}
+            loading={dbLoading}
             onCreateNew={handleNewReceipt}
             onViewHistory={() => handleNavigate('history')}
             onOpenReceipt={handleOpenReceipt}
@@ -186,7 +170,7 @@ export default function App() {
         {activeTab === 'history' && (
           <ReceiptHistory
             receipts={receipts}
-            loading={historyLoading}
+            loading={dbLoading}
             filters={filters}
             onFilterChange={setFilters}
             onOpenReceipt={handleOpenReceipt}

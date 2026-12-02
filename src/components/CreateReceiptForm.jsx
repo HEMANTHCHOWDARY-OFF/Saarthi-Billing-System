@@ -108,7 +108,12 @@ export default function CreateReceiptForm({
 
   const effectiveRoomCharges = useMemo(() => {
     if (hasPerRoomCharges) {
-      return form.rooms.reduce((sum, r) => sum + (Math.max(0, Number(r.charge) || 0)), 0);
+      const total = form.rooms.reduce((sum, r) => {
+        const count = Math.max(1, parseInt(r.count, 10) || 1);
+        const unitCharge = Math.max(0, Number(r.charge) || 0);
+        return sum + count * unitCharge;
+      }, 0);
+      return Math.round((total + Number.EPSILON) * 100) / 100;
     }
     return Math.max(0, Number(form.room_charges) || 0);
   }, [form.rooms, form.room_charges, hasPerRoomCharges]);

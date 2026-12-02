@@ -71,11 +71,15 @@ export default function ReceiptPreview({
 
   const lineItems = [
     ...(hasPerRoomCharges
-      ? roomsList.map((r) => ({
-          label: `Room Charges — ${r.count} × ${r.room_type}`,
-          amount: Number(r.charge) || 0,
-          alwaysShow: true,
-        }))
+      ? roomsList.map((r) => {
+          const count = Math.max(1, parseInt(r.count, 10) || 1);
+          const unitCharge = Math.max(0, Number(r.charge) || 0);
+          return {
+            label: `Room Charges — ${count} × ${r.room_type}`,
+            amount: Math.round((count * unitCharge + Number.EPSILON) * 100) / 100,
+            alwaysShow: true,
+          };
+        })
       : [{ label: 'Room Charges', amount: receipt.room_charges, alwaysShow: true }]),
     { label: 'Food Charges', amount: receipt.food_charges },
     { label: 'Additional Service Charges', amount: receipt.service_charges },

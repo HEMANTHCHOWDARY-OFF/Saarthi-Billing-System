@@ -1,223 +1,231 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+  where,
+} from 'firebase/firestore';
+import { db } from '../firebase';
 import { calculateBillingSummary } from './format';
 
-const STORAGE_KEY = 'saarthi_guide_receipts';
+const RECEIPTS_COLLECTION = 'receipts';
 
-function readLocalReceipts() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+function normalizeRooms(rooms) {
+  if (!Array.isArray(rooms)) return [];
+  return rooms
+    .map((r) => ({
+      room_type: String(r.room_type || '').trim(),
+      count: Math.max(1, parseInt(r.count, 10) || 1),
+      charge:
+        r.charge === '' || r.charge === null || r.charge === undefined
+          ? null
+          : Math.max(0, Number(r.charge) || 0),
+    }))
+    .filter((r) => r.room_type || r.count);
 }
 
-function writeLocalReceipts(receipts) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(receipts));
-  } catch {
-    // ignore storage quota errors
-  }
+function buildReceiptData(id, payload, existing = null) {
+  const now = new Date().toISOString();
+  const merged = existing ? { ...existing, ...payload } : payload;
+  const summary = calculateBillingSummary(merged);
+  const rooms =
+    payload.rooms !== undefined
+      ? normalizeRooms(payload.rooms)
+      : normalizeRooms(existing?.rooms || []);
+
+  const numRooms =
+    rooms.length > 0
+      ? rooms.reduce((sum, r) => sum + r.count, 0)
+      : merged.num_rooms === '' || merged.num_rooms === null || merged.num_rooms === undefined
+      ? null
+      : Math.max(1, parseInt(merged.num_rooms, 10) || 1);
+
+  const roomTypeSummary =
+    rooms.length > 0
+      ? rooms.map((r) => `${r.count}x ${r.room_type || 'Room'}`).join(', ')
+      : String(merged.room_type || '').trim();
+
+  return {
+    id,
+    receipt_number: String(merged.receipt_number || '').trim(),
+    receipt_date: merged.receipt_date || now.slice(0, 10),
+    customer_name: String(merged.customer_name || '').trim(),
+    customer_phone: String(merged.customer_phone || '').trim(),
+    num_guests: Math.max(1, parseInt(merged.num_guests, 10) || 1),
+    customer_address: String(merged.customer_address || '').trim(),
+    hotel_name: String(merged.hotel_name || '').trim(),
+    hotel_phone: String(merged.hotel_phone || '').trim(),
+    hotel_address: String(merged.hotel_address || '').trim(),
+    hotel_gst: '',
+    checkin_date: merged.checkin_date || '',
+    checkin_time: merged.checkin_time || '',
+    checkout_date: merged.checkout_date || '',
+    checkout_time: merged.checkout_time || '',
+    num_rooms: numRooms,
+    room_type: roomTypeSummary,
+    rooms,
+    room_charges: summary.roomCharges,
+    food_charges: summary.foodCharges,
+    service_charges: summary.serviceCharges,
+    other_charges: summary.otherCharges,
+    discount: summary.discount,
+    gst_percent: 0,
+    gst_amount: 0,
+    subtotal: summary.subtotal,
+    total_amount: summary.totalAmount,
+    advance_amount: summary.advanceAmount,
+    balance_due: summary.balanceDue,
+    payment_method: merged.payment_method || 'Cash',
+    payment_status: merged.payment_status || 'Paid',
+    notes: String(merged.notes || '').trim(),
+    created_at: existing?.created_at || now,
+    updated_at: now,
+  };
 }
 
-function upsertLocalReceipt(receipt) {
-  const list = readLocalReceipts().filter((r) => r.id !== receipt.id);
-  list.unshift(receipt);
-  writeLocalReceipts(list);
-}
-
-function removeLocalReceipt(id) {
-  writeLocalReceipts(readLocalReceipts().filter((r) => r.id !== id));
-}
-
-function generateLocalReceiptNumber() {
+export function nextReceiptNumberFromList(receipts) {
   const now = new Date();
   const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
   const prefix = `SG-${ym}-`;
-  const existing = readLocalReceipts()
+  const matching = receipts
     .map((r) => r.receipt_number)
     .filter((n) => typeof n === 'string' && n.startsWith(prefix))
     .sort()
     .reverse();
 
   let nextSeq = 1;
-  if (existing.length > 0) {
-    const num = parseInt(existing[0].split('-')[2], 10);
+  if (matching.length > 0) {
+    const num = parseInt(matching[0].split('-')[2], 10);
     if (!Number.isNaN(num)) nextSeq = num + 1;
   }
   return `${prefix}${String(nextSeq).padStart(4, '0')}`;
 }
 
-async function request(url, options = {}) {
-  const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-    ...options,
-  });
-  const contentType = res.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    const err = new Error('Backend API returned non-JSON response');
-    err.status = 404;
-    throw err;
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`);
-    err.status = res.status;
-    throw err;
-  }
-  return data;
+export function computeStatsFromReceipts(all) {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    totalReceipts: all.length,
+    todaysReceipts: all.filter((r) => r.receipt_date === today).length,
+    totalBillingAmount: round2(
+      all.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0)
+    ),
+    recentReceipts: all.slice(0, 6),
+  };
 }
 
-function isBackendUnavailable(err) {
-  return !err?.status || err.status === 404 || err.status >= 500;
+export function filterReceipts(list, { search = '', status = '', date = '' } = {}) {
+  let filtered = list;
+  if (search.trim()) {
+    const q = search.trim().toLowerCase();
+    filtered = filtered.filter(
+      (r) =>
+        r.receipt_number?.toLowerCase().includes(q) ||
+        r.customer_name?.toLowerCase().includes(q) ||
+        r.hotel_name?.toLowerCase().includes(q) ||
+        r.customer_phone?.toLowerCase().includes(q)
+    );
+  }
+  if (status && status !== 'All') {
+    filtered = filtered.filter((r) => r.payment_status === status);
+  }
+  if (date) {
+    filtered = filtered.filter((r) => r.receipt_date === date);
+  }
+  return filtered;
+}
+
+async function fetchAllReceiptsFromFirestore() {
+  const q = query(collection(db, RECEIPTS_COLLECTION), orderBy('created_at', 'desc'));
+  const snapshot = await getDocs(q);
+  return snapshot.docs.map((docSnap) => ({
+    id: docSnap.id,
+    ...docSnap.data(),
+  }));
+}
+
+function round2(n) {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
 }
 
 export const api = {
-  getStats: async () => {
-    try {
-      const data = await request('/api/stats');
-      if (Array.isArray(data.recentReceipts) && data.recentReceipts.length > 0) {
-        const existing = readLocalReceipts();
-        const byId = new Map(existing.map((r) => [r.id, r]));
-        for (const r of data.recentReceipts) byId.set(r.id, r);
-        writeLocalReceipts(
-          Array.from(byId.values()).sort((a, b) =>
-            String(b.created_at || '').localeCompare(String(a.created_at || ''))
-          )
-        );
+  subscribeReceipts: (onData, onError) => {
+    const q = query(collection(db, RECEIPTS_COLLECTION), orderBy('created_at', 'desc'));
+    return onSnapshot(
+      q,
+      (snapshot) => {
+        const all = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data(),
+        }));
+        onData(all);
+      },
+      (err) => {
+        if (onError) onError(err);
       }
-      return data;
-    } catch {
-      const all = readLocalReceipts();
-      const today = new Date().toISOString().slice(0, 10);
-      return {
-        totalReceipts: all.length,
-        todaysReceipts: all.filter((r) => r.receipt_date === today).length,
-        totalBillingAmount: all.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0),
-        recentReceipts: all.slice(0, 6),
-      };
-    }
+    );
+  },
+
+  getStats: async () => {
+    const all = await fetchAllReceiptsFromFirestore();
+    return computeStatsFromReceipts(all);
   },
 
   getNextReceiptNumber: async () => {
-    try {
-      return await request('/api/receipts/next-number');
-    } catch {
-      return { receiptNumber: generateLocalReceiptNumber() };
-    }
+    const all = await fetchAllReceiptsFromFirestore();
+    return { receiptNumber: nextReceiptNumberFromList(all) };
   },
 
   listReceipts: async ({ search = '', status = '', date = '' } = {}) => {
-    const params = new URLSearchParams();
-    if (search) params.set('search', search);
-    if (status && status !== 'All') params.set('status', status);
-    if (date) params.set('date', date);
-    const qs = params.toString();
-
-    try {
-      const data = await request(`/api/receipts${qs ? `?${qs}` : ''}`);
-      if (!search && (!status || status === 'All') && !date && Array.isArray(data.receipts)) {
-        writeLocalReceipts(data.receipts);
-      }
-      return data;
-    } catch {
-      let list = readLocalReceipts();
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        list = list.filter(
-          (r) =>
-            r.receipt_number?.toLowerCase().includes(q) ||
-            r.customer_name?.toLowerCase().includes(q) ||
-            r.hotel_name?.toLowerCase().includes(q) ||
-            r.customer_phone?.toLowerCase().includes(q)
-        );
-      }
-      if (status && status !== 'All') {
-        list = list.filter((r) => r.payment_status === status);
-      }
-      if (date) {
-        list = list.filter((r) => r.receipt_date === date);
-      }
-      return { receipts: list };
-    }
+    const all = await fetchAllReceiptsFromFirestore();
+    return { receipts: filterReceipts(all, { search, status, date }) };
   },
 
   createReceipt: async (payload) => {
-    try {
-      const data = await request('/api/receipts', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      if (data.receipt) upsertLocalReceipt(data.receipt);
-      return data;
-    } catch (err) {
-      if (!isBackendUnavailable(err)) {
-        throw err;
+    let receiptNumber = String(payload.receipt_number || '').trim();
+    if (!receiptNumber) {
+      const next = await api.getNextReceiptNumber();
+      receiptNumber = next.receiptNumber;
+    } else {
+      const dupQuery = query(
+        collection(db, RECEIPTS_COLLECTION),
+        where('receipt_number', '==', receiptNumber)
+      );
+      const dupSnap = await getDocs(dupQuery);
+      if (!dupSnap.empty) {
+        throw new Error(`Receipt number ${receiptNumber} already exists.`);
       }
-      const now = new Date().toISOString();
-      const summary = calculateBillingSummary(payload);
-      const rooms = Array.isArray(payload.rooms) ? payload.rooms : [];
-      const receipt = {
-        ...payload,
-        id: crypto.randomUUID(),
-        receipt_number: payload.receipt_number || generateLocalReceiptNumber(),
-        num_rooms: rooms.reduce((sum, r) => sum + (Number(r.count) || 1), 0) || payload.num_rooms || 1,
-        room_type: rooms.map((r) => `${r.count}x ${r.room_type || 'Room'}`).join(', '),
-        subtotal: summary.subtotal,
-        discount: summary.discount,
-        total_amount: summary.totalAmount,
-        advance_amount: summary.advanceAmount,
-        balance_due: summary.balanceDue,
-        created_at: now,
-        updated_at: now,
-      };
-      upsertLocalReceipt(receipt);
-      return { receipt };
     }
+
+    const docRef = doc(collection(db, RECEIPTS_COLLECTION));
+    const receipt = buildReceiptData(docRef.id, {
+      ...payload,
+      receipt_number: receiptNumber,
+    });
+
+    await setDoc(docRef, receipt);
+    return { receipt };
   },
 
   updateReceipt: async (id, payload) => {
-    try {
-      const data = await request(`/api/receipts/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      });
-      if (data.receipt) upsertLocalReceipt(data.receipt);
-      return data;
-    } catch (err) {
-      if (!isBackendUnavailable(err)) {
-        throw err;
-      }
-      const now = new Date().toISOString();
-      const summary = calculateBillingSummary(payload);
-      const rooms = Array.isArray(payload.rooms) ? payload.rooms : [];
-      const receipt = {
-        ...payload,
-        id,
-        num_rooms: rooms.reduce((sum, r) => sum + (Number(r.count) || 1), 0) || payload.num_rooms || 1,
-        room_type: rooms.map((r) => `${r.count}x ${r.room_type || 'Room'}`).join(', '),
-        subtotal: summary.subtotal,
-        discount: summary.discount,
-        total_amount: summary.totalAmount,
-        advance_amount: summary.advanceAmount,
-        balance_due: summary.balanceDue,
-        updated_at: now,
-      };
-      upsertLocalReceipt(receipt);
-      return { receipt };
+    const docRef = doc(db, RECEIPTS_COLLECTION, id);
+    const existingSnap = await getDoc(docRef);
+    if (!existingSnap.exists()) {
+      throw new Error('Receipt not found in database.');
     }
+
+    const existing = { id: existingSnap.id, ...existingSnap.data() };
+    const receipt = buildReceiptData(id, payload, existing);
+    await setDoc(docRef, receipt, { merge: true });
+    return { receipt };
   },
 
   deleteReceipt: async (id) => {
-    try {
-      const data = await request(`/api/receipts/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
-      });
-      removeLocalReceipt(id);
-      return data;
-    } catch {
-      removeLocalReceipt(id);
-      return { ok: true };
-    }
+    await deleteDoc(doc(db, RECEIPTS_COLLECTION, id));
+    return { ok: true };
   },
 };
