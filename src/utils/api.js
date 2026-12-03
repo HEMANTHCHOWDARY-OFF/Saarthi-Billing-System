@@ -121,6 +121,12 @@ export function computeStatsFromReceipts(all) {
     totalBillingAmount: round2(
       all.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0)
     ),
+    totalAmountReceived: round2(
+      all.reduce((sum, r) => sum + (Number(r.advance_amount) || 0), 0)
+    ),
+    totalAmountPending: round2(
+      all.reduce((sum, r) => sum + (Number(r.balance_due) || 0), 0)
+    ),
     totalEarnings: round2(
       all.reduce((sum, r) => sum + (Number(r.earning_amount) || 0), 0)
     ),

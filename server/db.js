@@ -142,6 +142,8 @@ export function getStats() {
       `SELECT
         COUNT(*) AS totalReceipts,
         COALESCE(SUM(total_amount), 0) AS totalBillingAmount,
+        COALESCE(SUM(advance_amount), 0) AS totalAmountReceived,
+        COALESCE(SUM(balance_due), 0) AS totalAmountPending,
         COALESCE(SUM(CASE WHEN receipt_date = ? THEN 1 ELSE 0 END), 0) AS todaysReceipts
       FROM receipts`
     )
@@ -156,6 +158,8 @@ export function getStats() {
     totalReceipts: Number(totals.totalReceipts) || 0,
     todaysReceipts: Number(totals.todaysReceipts) || 0,
     totalBillingAmount: round2(Number(totals.totalBillingAmount) || 0),
+    totalAmountReceived: round2(Number(totals.totalAmountReceived) || 0),
+    totalAmountPending: round2(Number(totals.totalAmountPending) || 0),
     recentReceipts,
   };
 }

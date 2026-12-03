@@ -5,6 +5,8 @@ import {
   CalendarCheck,
   IndianRupee,
   TrendingUp,
+  CheckCircle2,
+  Clock,
   ArrowRight,
   Eye,
   Printer,
@@ -61,7 +63,7 @@ export default function Dashboard({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
         <StatCard
           label="Total Receipts Generated"
           value={loading ? '...' : String(stats.totalReceipts)}
@@ -82,6 +84,20 @@ export default function Dashboard({
           subtitle="Cumulative billed value"
           icon={IndianRupee}
           accent="dark"
+        />
+        <StatCard
+          label="Total Amount Received"
+          value={loading ? '...' : formatINR(stats.totalAmountReceived)}
+          subtitle="Cumulative advance received"
+          icon={CheckCircle2}
+          accent="green"
+        />
+        <StatCard
+          label="Total Amount Pending"
+          value={loading ? '...' : formatINR(stats.totalAmountPending)}
+          subtitle="Cumulative remaining balance"
+          icon={Clock}
+          accent="amber"
         />
         <StatCard
           label="Total Earnings"
