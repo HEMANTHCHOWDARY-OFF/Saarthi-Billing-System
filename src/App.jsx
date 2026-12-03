@@ -1,9 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { auth } from './firebase';
 import Header from './components/Header';
+import Login from './components/Login';
 import Dashboard from './components/Dashboard';
 import CreateReceiptForm from './components/CreateReceiptForm';
 import ReceiptPreview from './components/ReceiptPreview';
 import ReceiptHistory from './components/ReceiptHistory';
+import SaarthiLogo from './components/SaarthiLogo';
 import {
   api,
   computeStatsFromReceipts,
@@ -13,6 +17,9 @@ import {
 import { generateReceiptPdf } from './utils/generateReceiptPdf';
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
   const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'create' | 'history' | 'preview'
   const [previousTab, setPreviousTab] = useState('dashboard');
   const [allReceipts, setAllReceipts] = useState([]);
@@ -28,6 +35,28 @@ export default function App() {
   const [globalError, setGlobalError] = useState('');
 
   useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+      if (!currentUser) {
+        setAllReceipts([]);
+        setSelectedReceipt(null);
+        setEditingReceipt(null);
+        setFormError('');
+        setGlobalError('');
+        setActiveTab('dashboard');
+        setPreviousTab('dashboard');
+      }
+    });
+    return () => unsubscribeAuth();
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setDbLoading(false);
+      return undefined;
+    }
+
     setDbLoading(true);
     const unsubscribe = api.subscribeReceipts(
       (list) => {
@@ -45,7 +74,7 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, []);
+  }, [user]);
 
   const stats = useMemo(() => computeStatsFromReceipts(allReceipts), [allReceipts]);
   const nextReceiptNumber = useMemo(
@@ -126,6 +155,39 @@ export default function App() {
     }
   }
 
+  async function handleUpdateEarning(id, earningAmount) {
+    try {
+      await api.updateReceiptEarning(id, earningAmount);
+      setGlobalError('');
+    } catch (err) {
+      setGlobalError(err.message || 'Failed to update earning amount.');
+      throw err;
+    }
+  }
+
+  async function handleSignOut() {
+    try {
+      await signOut(auth);
+    } catch (err) {
+      setGlobalError(err?.message || 'Failed to sign out.');
+    }
+  }
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#FAF8F2] px-4">
+        <SaarthiLogo size={48} />
+        <p className="mt-4 text-sm font-medium text-[#5C6961]">
+          Verifying session...
+        </p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Login />;
+  }
+
   const navHighlight = activeTab === 'preview' ? previousTab : activeTab;
 
   return (
@@ -134,6 +196,8 @@ export default function App() {
         activeTab={navHighlight}
         onNavigate={handleNavigate}
         onNewReceipt={handleNewReceipt}
+        userEmail={user.email}
+        onSignOut={handleSignOut}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
@@ -176,6 +240,7 @@ export default function App() {
             onOpenReceipt={handleOpenReceipt}
             onEditReceipt={handleEditReceipt}
             onDeleteReceipt={handleDeleteReceipt}
+            onUpdateEarning={handleUpdateEarning}
             onCreateNew={handleNewReceipt}
           />
         )}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, FilePlus2, History, ReceiptText } from 'lucide-react';
+import { LayoutDashboard, FilePlus2, History, ReceiptText, LogOut } from 'lucide-react';
 import SaarthiLogo from './SaarthiLogo';
 
 const NAV_ITEMS = [
@@ -8,7 +8,13 @@ const NAV_ITEMS = [
   { id: 'history', label: 'Receipt History', icon: History },
 ];
 
-export default function Header({ activeTab, onNavigate, onNewReceipt }) {
+export default function Header({
+  activeTab,
+  onNavigate,
+  onNewReceipt,
+  userEmail,
+  onSignOut,
+}) {
   return (
     <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-[#EAE6DC]">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
@@ -56,16 +62,28 @@ export default function Header({ activeTab, onNavigate, onNewReceipt }) {
           })}
         </nav>
 
-        {/* Right Primary Action */}
-        <button
-          type="button"
-          onClick={onNewReceipt}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#16422C] hover:bg-[#103221] text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
-        >
-          <FilePlus2 className="w-4 h-4" />
-          <span className="hidden sm:inline">New Receipt</span>
-          <span className="sm:hidden">New</span>
-        </button>
+        {/* Right Primary Action & Sign Out */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onNewReceipt}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#16422C] hover:bg-[#103221] text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+          >
+            <FilePlus2 className="w-4 h-4" />
+            <span className="hidden sm:inline">New Receipt</span>
+            <span className="sm:hidden">New</span>
+          </button>
+          <button
+            type="button"
+            onClick={onSignOut}
+            title={userEmail ? `Signed in as ${userEmail} — Sign out` : 'Sign out'}
+            aria-label="Sign out"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F4F3EE] hover:bg-[#EAE7DF] text-[#4B5850] hover:text-[#1A241E] text-sm font-semibold border border-[#E2DFD5] transition-colors cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+            <span className="hidden lg:inline">Sign Out</span>
+          </button>
+        </div>
       </div>
 
       {/* Mobile Navigation Bar */}

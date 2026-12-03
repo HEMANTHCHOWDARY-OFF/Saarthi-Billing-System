@@ -48,6 +48,7 @@ function getInitialState(nextReceiptNumber = '') {
     other_charges: '',
     discount: '',
     advance_amount: '',
+    earning_amount: '',
     payment_method: 'UPI',
     payment_status: 'Paid',
     notes: '',
@@ -87,6 +88,7 @@ export default function CreateReceiptForm({
       other_charges: String(r.other_charges || ''),
       discount: String(r.discount || ''),
       advance_amount: String(r.advance_amount || ''),
+      earning_amount: String(r.earning_amount || ''),
     };
   }
 
@@ -233,6 +235,7 @@ export default function CreateReceiptForm({
       other_charges: Number(form.other_charges) || 0,
       discount: Number(form.discount) || 0,
       advance_amount: Number(form.advance_amount) || 0,
+      earning_amount: Number(form.earning_amount) || 0,
     });
   }
 
@@ -574,6 +577,18 @@ export default function CreateReceiptForm({
                   step="0.01"
                   value={form.advance_amount}
                   onChange={(e) => handleNumericChange('advance_amount', e.target.value)}
+                  placeholder="0.00"
+                  className={inputClass()}
+                />
+              </Field>
+
+              <Field label="Earning Amount (₹)">
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={form.earning_amount}
+                  onChange={(e) => handleNumericChange('earning_amount', e.target.value)}
                   placeholder="0.00"
                   className={inputClass()}
                 />

@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import { getAnalytics, isSupported } from 'firebase/analytics';
+import {
+  browserLocalPersistence,
+  getAuth,
+  setPersistence,
+} from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
 const firebaseConfig = {
@@ -13,10 +18,14 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
 const db = getFirestore(app);
 
 let analytics = null;
 if (typeof window !== 'undefined') {
+  setPersistence(auth, browserLocalPersistence).catch(() => {
+    // Fallback to default persistence if storage is restricted
+  });
   isSupported()
     .then((supported) => {
       if (supported) {
@@ -28,4 +37,4 @@ if (typeof window !== 'undefined') {
     });
 }
 
-export { app, db, analytics };
+export { app, auth, db, analytics };

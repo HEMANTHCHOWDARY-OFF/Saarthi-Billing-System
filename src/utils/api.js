@@ -10,10 +10,16 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
 import { calculateBillingSummary } from './format';
 
 const RECEIPTS_COLLECTION = 'receipts';
+
+function requireAuth() {
+  if (!auth.currentUser) {
+    throw new Error('Authentication required. Please sign in.');
+  }
+}
 
 function normalizeRooms(rooms) {
   if (!Array.isArray(rooms)) return [];
@@ -80,6 +86,7 @@ function buildReceiptData(id, payload, existing = null) {
     total_amount: summary.totalAmount,
     advance_amount: summary.advanceAmount,
     balance_due: summary.balanceDue,
+    earning_amount: Math.max(0, round2(Number(merged.earning_amount) || 0)),
     payment_method: merged.payment_method || 'Cash',
     payment_status: merged.payment_status || 'Paid',
     notes: String(merged.notes || '').trim(),
@@ -114,6 +121,9 @@ export function computeStatsFromReceipts(all) {
     totalBillingAmount: round2(
       all.reduce((sum, r) => sum + (Number(r.total_amount) || 0), 0)
     ),
+    totalEarnings: round2(
+      all.reduce((sum, r) => sum + (Number(r.earning_amount) || 0), 0)
+    ),
     recentReceipts: all.slice(0, 6),
   };
 }
@@ -140,6 +150,7 @@ export function filterReceipts(list, { search = '', status = '', date = '' } = {
 }
 
 async function fetchAllReceiptsFromFirestore() {
+  requireAuth();
   const q = query(collection(db, RECEIPTS_COLLECTION), orderBy('created_at', 'desc'));
   const snapshot = await getDocs(q);
   return snapshot.docs.map((docSnap) => ({
@@ -154,6 +165,10 @@ function round2(n) {
 
 export const api = {
   subscribeReceipts: (onData, onError) => {
+    if (!auth.currentUser) {
+      if (onError) onError(new Error('Authentication required. Please sign in.'));
+      return () => {};
+    }
     const q = query(collection(db, RECEIPTS_COLLECTION), orderBy('created_at', 'desc'));
     return onSnapshot(
       q,
@@ -186,6 +201,7 @@ export const api = {
   },
 
   createReceipt: async (payload) => {
+    requireAuth();
     let receiptNumber = String(payload.receipt_number || '').trim();
     if (!receiptNumber) {
       const next = await api.getNextReceiptNumber();
@@ -212,6 +228,7 @@ export const api = {
   },
 
   updateReceipt: async (id, payload) => {
+    requireAuth();
     const docRef = doc(db, RECEIPTS_COLLECTION, id);
     const existingSnap = await getDoc(docRef);
     if (!existingSnap.exists()) {
@@ -224,7 +241,20 @@ export const api = {
     return { receipt };
   },
 
+  updateReceiptEarning: async (id, earningAmount) => {
+    requireAuth();
+    const docRef = doc(db, RECEIPTS_COLLECTION, id);
+    const cleaned = Math.max(0, round2(Number(earningAmount) || 0));
+    await setDoc(
+      docRef,
+      { earning_amount: cleaned, updated_at: new Date().toISOString() },
+      { merge: true }
+    );
+    return { ok: true, earning_amount: cleaned };
+  },
+
   deleteReceipt: async (id) => {
+    requireAuth();
     await deleteDoc(doc(db, RECEIPTS_COLLECTION, id));
     return { ok: true };
   },

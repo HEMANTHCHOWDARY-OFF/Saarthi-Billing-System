@@ -8,6 +8,7 @@ import {
   FilePlus2,
   ReceiptText,
   X,
+  Check,
 } from 'lucide-react';
 import { formatDate, formatINR } from '../utils/format';
 import { generateReceiptPdf } from '../utils/generateReceiptPdf';
@@ -21,10 +22,48 @@ export default function ReceiptHistory({
   onOpenReceipt,
   onEditReceipt,
   onDeleteReceipt,
+  onUpdateEarning,
   onCreateNew,
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
+  const [earningDrafts, setEarningDrafts] = useState({});
+  const [savingEarningId, setSavingEarningId] = useState(null);
+
+  function getEarningValue(r) {
+    if (Object.prototype.hasOwnProperty.call(earningDrafts, r.id)) {
+      return earningDrafts[r.id];
+    }
+    return r.earning_amount ? String(r.earning_amount) : '';
+  }
+
+  function isEarningDirty(r) {
+    if (!Object.prototype.hasOwnProperty.call(earningDrafts, r.id)) return false;
+    const draftNum = Math.max(0, Number(earningDrafts[r.id]) || 0);
+    const savedNum = Math.max(0, Number(r.earning_amount) || 0);
+    return draftNum !== savedNum;
+  }
+
+  function handleEarningDraftChange(id, raw) {
+    if (raw !== '' && Number(raw) < 0) return;
+    setEarningDrafts((prev) => ({ ...prev, [id]: raw }));
+  }
+
+  async function handleSaveEarning(r) {
+    if (!onUpdateEarning || savingEarningId === r.id) return;
+    const raw = getEarningValue(r);
+    setSavingEarningId(r.id);
+    try {
+      await onUpdateEarning(r.id, Number(raw) || 0);
+      setEarningDrafts((prev) => {
+        const next = { ...prev };
+        delete next[r.id];
+        return next;
+      });
+    } finally {
+      setSavingEarningId(null);
+    }
+  }
 
   async function handleConfirmDelete(id) {
     setDeletingId(id);
@@ -136,6 +175,7 @@ export default function ReceiptHistory({
                     <th className="py-3.5 px-4 font-bold">Phone</th>
                     <th className="py-3.5 px-4 font-bold">Date</th>
                     <th className="py-3.5 px-4 font-bold text-right">Total</th>
+                    <th className="py-3.5 px-4 font-bold">Earning (₹)</th>
                     <th className="py-3.5 px-4 font-bold">Status</th>
                     <th className="py-3.5 px-5 font-bold text-right">Actions</th>
                   </tr>
@@ -156,6 +196,38 @@ export default function ReceiptHistory({
                       </td>
                       <td className="py-3.5 px-4 text-right font-bold text-[#1A241E]">
                         {formatINR(r.total_amount)}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="inline-flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={getEarningValue(r)}
+                            onChange={(e) => handleEarningDraftChange(r.id, e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && isEarningDirty(r)) {
+                                e.preventDefault();
+                                handleSaveEarning(r);
+                              }
+                            }}
+                            placeholder="0.00"
+                            aria-label={`Earning amount for ${r.receipt_number}`}
+                            className="w-24 px-2.5 py-1.5 rounded-lg border border-[#DCD8CD] bg-white text-xs text-right font-semibold text-[#1A241E] placeholder-[#9CA3AF] focus:outline-none focus:border-[#16422C] focus:ring-2 focus:ring-[#16422C]/15"
+                          />
+                          {isEarningDirty(r) && (
+                            <button
+                              type="button"
+                              disabled={savingEarningId === r.id}
+                              onClick={() => handleSaveEarning(r)}
+                              title="Save Earning Amount"
+                              aria-label="Save earning amount"
+                              className="p-1.5 rounded-lg bg-[#16422C] hover:bg-[#103221] text-white cursor-pointer disabled:opacity-60"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4">
                         <StatusBadge status={r.payment_status} />
@@ -241,6 +313,42 @@ export default function ReceiptHistory({
                     <div>{r.hotel_name}</div>
                     <div>
                       {r.customer_phone} • {formatDate(r.receipt_date)}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <label
+                      htmlFor={`mobile-earning-${r.id}`}
+                      className="text-xs font-semibold text-[#5C6961]"
+                    >
+                      Earning (₹)
+                    </label>
+                    <div className="inline-flex items-center gap-1.5">
+                      <input
+                        id={`mobile-earning-${r.id}`}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={getEarningValue(r)}
+                        onChange={(e) => handleEarningDraftChange(r.id, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && isEarningDirty(r)) {
+                            e.preventDefault();
+                            handleSaveEarning(r);
+                          }
+                        }}
+                        placeholder="0.00"
+                        className="w-28 px-2.5 py-1.5 rounded-lg border border-[#DCD8CD] bg-white text-xs text-right font-semibold text-[#1A241E] placeholder-[#9CA3AF] focus:outline-none focus:border-[#16422C]"
+                      />
+                      {isEarningDirty(r) && (
+                        <button
+                          type="button"
+                          disabled={savingEarningId === r.id}
+                          onClick={() => handleSaveEarning(r)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#16422C] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          {savingEarningId === r.id ? '...' : 'Save'}
+                        </button>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center justify-between pt-1">
