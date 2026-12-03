@@ -2,8 +2,12 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Only authenticated users (created in Firebase Auth console) can read or write receipts.
+    // Only authenticated users (created in Firebase Auth console) can read or write receipts and properties.
     match /receipts/{receiptId} {
+      allow read, write: if request.auth != null;
+    }
+
+    match /properties/{propertyId} {
       allow read, write: if request.auth != null;
     }
 

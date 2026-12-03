@@ -14,6 +14,38 @@ import { auth, db } from '../firebase';
 import { calculateBillingSummary } from './format';
 
 const RECEIPTS_COLLECTION = 'receipts';
+const PROPERTIES_COLLECTION = 'properties';
+const LOCAL_PROPERTIES_KEY = 'saarthi_properties_fallback_v1';
+const localPropertyListeners = new Set();
+
+function isPermissionDenied(err) {
+  const code = err?.code || '';
+  const msg = (err?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('insufficient permissions');
+}
+
+function readLocalProperties() {
+  try {
+    const raw = localStorage.getItem(LOCAL_PROPERTIES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.sort((a, b) => (a.name || '').localeCompare(b.name || ''))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalProperties(list) {
+  const sorted = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  try {
+    localStorage.setItem(LOCAL_PROPERTIES_KEY, JSON.stringify(sorted));
+  } catch {
+    // ignore storage quota errors
+  }
+  localPropertyListeners.forEach((cb) => cb(sorted));
+  return sorted;
+}
 
 function requireAuth() {
   if (!auth.currentUser) {
@@ -263,5 +295,159 @@ export const api = {
     requireAuth();
     await deleteDoc(doc(db, RECEIPTS_COLLECTION, id));
     return { ok: true };
+  },
+
+  subscribeProperties: (onData, onError) => {
+    if (!auth.currentUser) {
+      if (onError) onError(new Error('Authentication required. Please sign in.'));
+      return () => {};
+    }
+    let usingLocalFallback = false;
+    const localHandler = (list) => {
+      if (usingLocalFallback) onData(list);
+    };
+    localPropertyListeners.add(localHandler);
+
+    const q = query(collection(db, PROPERTIES_COLLECTION));
+    const unsubscribeFirestore = onSnapshot(
+      q,
+      (snapshot) => {
+        usingLocalFallback = false;
+        const list = snapshot.docs
+          .map((docSnap) => ({
+            id: docSnap.id,
+            ...docSnap.data(),
+          }))
+          .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+        onData(list);
+      },
+      (err) => {
+        if (isPermissionDenied(err)) {
+          usingLocalFallback = true;
+          onData(readLocalProperties());
+          if (onError) {
+            onError(
+              new Error(
+                'Properties are saved locally in this browser. To sync across devices, publish the updated firestore.rules in Firebase Console.'
+              )
+            );
+          }
+        } else if (onError) {
+          onError(err);
+        }
+      }
+    );
+
+    return () => {
+      localPropertyListeners.delete(localHandler);
+      unsubscribeFirestore();
+    };
+  },
+
+  createProperty: async (payload) => {
+    requireAuth();
+    const now = new Date().toISOString();
+    const name = String(payload.name || '').trim();
+    const phone = String(payload.phone || '').trim();
+    const address = String(payload.address || '').trim();
+    const type = payload.type === 'Homestay' ? 'Homestay' : 'Hotel';
+
+    if (!name) throw new Error('Property name is required.');
+    if (!phone) throw new Error('Property phone number is required.');
+
+    const docRef = doc(collection(db, PROPERTIES_COLLECTION));
+    const property = {
+      id: docRef.id,
+      name,
+      type,
+      phone,
+      address,
+      created_at: now,
+      updated_at: now,
+    };
+
+    try {
+      await setDoc(docRef, property);
+      return { property };
+    } catch (err) {
+      if (isPermissionDenied(err)) {
+        const current = readLocalProperties();
+        writeLocalProperties([...current, property]);
+        return { property, localOnly: true };
+      }
+      throw err;
+    }
+  },
+
+  updateProperty: async (id, payload) => {
+    requireAuth();
+    const docRef = doc(db, PROPERTIES_COLLECTION, id);
+    try {
+      const existingSnap = await getDoc(docRef);
+      if (!existingSnap.exists()) {
+        throw new Error('Property not found in database.');
+      }
+
+      const existing = existingSnap.data();
+      const name = String(payload.name ?? existing.name ?? '').trim();
+      const phone = String(payload.phone ?? existing.phone ?? '').trim();
+      const address = String(payload.address ?? existing.address ?? '').trim();
+      const type = (payload.type ?? existing.type) === 'Homestay' ? 'Homestay' : 'Hotel';
+
+      if (!name) throw new Error('Property name is required.');
+      if (!phone) throw new Error('Property phone number is required.');
+
+      const updated = {
+        ...existing,
+        id,
+        name,
+        type,
+        phone,
+        address,
+        updated_at: new Date().toISOString(),
+      };
+
+      await setDoc(docRef, updated, { merge: true });
+      return { property: updated };
+    } catch (err) {
+      if (isPermissionDenied(err)) {
+        const current = readLocalProperties();
+        const existing = current.find((p) => p.id === id);
+        if (!existing) throw new Error('Property not found.');
+        const name = String(payload.name ?? existing.name ?? '').trim();
+        const phone = String(payload.phone ?? existing.phone ?? '').trim();
+        const address = String(payload.address ?? existing.address ?? '').trim();
+        const type = (payload.type ?? existing.type) === 'Homestay' ? 'Homestay' : 'Hotel';
+        if (!name) throw new Error('Property name is required.');
+        if (!phone) throw new Error('Property phone number is required.');
+        const updated = {
+          ...existing,
+          id,
+          name,
+          type,
+          phone,
+          address,
+          updated_at: new Date().toISOString(),
+        };
+        writeLocalProperties(current.map((p) => (p.id === id ? updated : p)));
+        return { property: updated, localOnly: true };
+      }
+      throw err;
+    }
+  },
+
+  deleteProperty: async (id) => {
+    requireAuth();
+    try {
+      await deleteDoc(doc(db, PROPERTIES_COLLECTION, id));
+      return { ok: true };
+    } catch (err) {
+      if (isPermissionDenied(err)) {
+        const current = readLocalProperties();
+        writeLocalProperties(current.filter((p) => p.id !== id));
+        return { ok: true, localOnly: true };
+      }
+      throw err;
+    }
   },
 };

@@ -24,6 +24,10 @@ export default function App() {
   const [previousTab, setPreviousTab] = useState('dashboard');
   const [allReceipts, setAllReceipts] = useState([]);
   const [dbLoading, setDbLoading] = useState(true);
+  const [properties, setProperties] = useState([]);
+  const [propertiesLoading, setPropertiesLoading] = useState(true);
+  const [propertiesError, setPropertiesError] = useState('');
+  const [preselectedProperty, setPreselectedProperty] = useState(null);
 
   const [filters, setFilters] = useState({ search: '', status: 'All', date: '' });
 
@@ -53,6 +57,9 @@ export default function App() {
       setAuthLoading(false);
       if (!currentUser) {
         setAllReceipts([]);
+        setProperties([]);
+        setPropertiesError('');
+        setPreselectedProperty(null);
         setSelectedReceipt(null);
         setEditingReceipt(null);
         setFormError('');
@@ -67,11 +74,12 @@ export default function App() {
   useEffect(() => {
     if (!user) {
       setDbLoading(false);
+      setPropertiesLoading(false);
       return undefined;
     }
 
     setDbLoading(true);
-    const unsubscribe = api.subscribeReceipts(
+    const unsubscribeReceipts = api.subscribeReceipts(
       (list) => {
         setAllReceipts(list);
         setGlobalError('');
@@ -86,7 +94,26 @@ export default function App() {
       }
     );
 
-    return () => unsubscribe();
+    setPropertiesLoading(true);
+    const unsubscribeProperties = api.subscribeProperties(
+      (list) => {
+        setProperties(list);
+        setPropertiesError('');
+        setPropertiesLoading(false);
+      },
+      (err) => {
+        setPropertiesError(
+          err?.message ||
+            'Unable to load hotels & homestays. Ensure Firestore rules allow access to the properties collection.'
+        );
+        setPropertiesLoading(false);
+      }
+    );
+
+    return () => {
+      unsubscribeReceipts();
+      unsubscribeProperties();
+    };
   }, [user]);
 
   const stats = useMemo(() => computeStatsFromReceipts(allReceipts), [allReceipts]);
@@ -103,12 +130,21 @@ export default function App() {
     setFormError('');
     if (tab !== 'create') {
       setEditingReceipt(null);
+      setPreselectedProperty(null);
     }
     setActiveTab(tab);
   }
 
   function handleNewReceipt() {
     setEditingReceipt(null);
+    setPreselectedProperty(null);
+    setFormError('');
+    setActiveTab('create');
+  }
+
+  function handleCreateReceiptWithProperty(property) {
+    setEditingReceipt(null);
+    setPreselectedProperty(property);
     setFormError('');
     setActiveTab('create');
   }
@@ -140,6 +176,7 @@ export default function App() {
         saved = res.receipt;
       }
       setEditingReceipt(null);
+      setPreselectedProperty(null);
       setSelectedReceipt(saved);
       setJustCreated(true);
       setPreviousTab('dashboard');
@@ -175,6 +212,24 @@ export default function App() {
     } catch (err) {
       setGlobalError(err.message || 'Failed to update earning amount.');
       throw err;
+    }
+  }
+
+  async function handleSaveProperty(payload, existingId = null) {
+    if (existingId) {
+      await api.updateProperty(existingId, payload);
+    } else {
+      await api.createProperty(payload);
+    }
+    setPropertiesError('');
+  }
+
+  async function handleDeleteProperty(id) {
+    try {
+      await api.deleteProperty(id);
+      setPropertiesError('');
+    } catch (err) {
+      setPropertiesError(err.message || 'Failed to delete property.');
     }
   }
 
@@ -224,6 +279,12 @@ export default function App() {
           <Dashboard
             stats={stats}
             loading={dbLoading}
+            properties={properties}
+            propertiesLoading={propertiesLoading}
+            propertiesError={propertiesError}
+            onSaveProperty={handleSaveProperty}
+            onDeleteProperty={handleDeleteProperty}
+            onCreateReceiptWithProperty={handleCreateReceiptWithProperty}
             onCreateNew={handleNewReceipt}
             onViewHistory={() => handleNavigate('history')}
             onOpenReceipt={handleOpenReceipt}
@@ -234,8 +295,11 @@ export default function App() {
           <CreateReceiptForm
             nextReceiptNumber={nextReceiptNumber}
             editingReceipt={editingReceipt}
+            properties={properties}
+            preselectedProperty={preselectedProperty}
             onCancelEdit={() => {
               setEditingReceipt(null);
+              setPreselectedProperty(null);
               setActiveTab('history');
             }}
             onSubmit={handleSubmitReceipt}

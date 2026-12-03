@@ -58,15 +58,32 @@ function getInitialState(nextReceiptNumber = '') {
 export default function CreateReceiptForm({
   nextReceiptNumber,
   editingReceipt,
+  properties = [],
+  preselectedProperty = null,
   onCancelEdit,
   onSubmit,
   submitting,
   errorMessage,
 }) {
   const [form, setForm] = useState(() =>
-    editingReceipt ? hydrateEditState(editingReceipt) : getInitialState(nextReceiptNumber)
+    editingReceipt
+      ? hydrateEditState(editingReceipt)
+      : applyPropertyToForm(getInitialState(nextReceiptNumber), preselectedProperty)
+  );
+  const [selectedPropertyId, setSelectedPropertyId] = useState(
+    () => preselectedProperty?.id || ''
   );
   const [errors, setErrors] = useState({});
+
+  function applyPropertyToForm(baseForm, property) {
+    if (!property) return baseForm;
+    return {
+      ...baseForm,
+      hotel_name: property.name || '',
+      hotel_phone: property.phone || '',
+      hotel_address: property.address || '',
+    };
+  }
 
   function hydrateEditState(r) {
     const rooms =
@@ -95,13 +112,56 @@ export default function CreateReceiptForm({
   useEffect(() => {
     if (editingReceipt) {
       setForm(hydrateEditState(editingReceipt));
+      const matched = properties.find(
+        (p) =>
+          p.name?.trim().toLowerCase() === editingReceipt.hotel_name?.trim().toLowerCase() &&
+          p.phone?.trim() === editingReceipt.hotel_phone?.trim()
+      );
+      setSelectedPropertyId(matched?.id || '');
+    } else if (preselectedProperty) {
+      setForm((prev) => ({
+        ...prev,
+        receipt_number: nextReceiptNumber || prev.receipt_number,
+        hotel_name: preselectedProperty.name || '',
+        hotel_phone: preselectedProperty.phone || '',
+        hotel_address: preselectedProperty.address || '',
+      }));
+      setSelectedPropertyId(preselectedProperty.id || '');
     } else {
       setForm((prev) => ({
         ...prev,
         receipt_number: nextReceiptNumber || prev.receipt_number,
       }));
     }
-  }, [editingReceipt, nextReceiptNumber]);
+  }, [editingReceipt, nextReceiptNumber, preselectedProperty]);
+
+  const savedHotels = useMemo(
+    () => properties.filter((p) => p.type !== 'Homestay'),
+    [properties]
+  );
+  const savedHomestays = useMemo(
+    () => properties.filter((p) => p.type === 'Homestay'),
+    [properties]
+  );
+
+  function handleSelectProperty(propertyId) {
+    setSelectedPropertyId(propertyId);
+    if (!propertyId) return;
+    const chosen = properties.find((p) => p.id === propertyId);
+    if (!chosen) return;
+    setForm((prev) => ({
+      ...prev,
+      hotel_name: chosen.name || '',
+      hotel_phone: chosen.phone || '',
+      hotel_address: chosen.address || '',
+    }));
+    setErrors((prev) => {
+      const copy = { ...prev };
+      delete copy.hotel_name;
+      delete copy.hotel_phone;
+      return copy;
+    });
+  }
 
   const hasPerRoomCharges = useMemo(
     () => form.rooms.some((r) => r.charge !== '' && Number(r.charge) > 0),
@@ -241,6 +301,7 @@ export default function CreateReceiptForm({
 
   function handleReset() {
     setForm(getInitialState(nextReceiptNumber));
+    setSelectedPropertyId('');
     setErrors({});
   }
 
@@ -334,34 +395,80 @@ export default function CreateReceiptForm({
           </SectionCard>
 
           {/* 2. Hotel Information */}
-          <SectionCard title="Hotel Information" icon={Building2}>
+          <SectionCard title="Hotel / Homestay Information" icon={Building2}>
+            <div className="mb-4 pb-4 border-b border-[#F0EDE5]">
+              <Field
+                label="Select Saved Hotel or Homestay"
+                hint={
+                  properties.length === 0
+                    ? 'No saved properties yet — add them on the Dashboard'
+                    : 'Auto-fills name, phone, and address'
+                }
+              >
+                <select
+                  value={selectedPropertyId}
+                  onChange={(e) => handleSelectProperty(e.target.value)}
+                  className={inputClass()}
+                >
+                  <option value="">— Select a saved property (or enter manually below) —</option>
+                  {savedHotels.length > 0 && (
+                    <optgroup label="Hotels">
+                      {savedHotels.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} — {p.phone}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {savedHomestays.length > 0 && (
+                    <optgroup label="Homestays">
+                      {savedHomestays.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} — {p.phone}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </Field>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Hotel Name" required error={errors.hotel_name}>
+              <Field label="Hotel / Homestay Name" required error={errors.hotel_name}>
                 <input
                   type="text"
                   value={form.hotel_name}
-                  onChange={(e) => handleChange('hotel_name', e.target.value)}
+                  onChange={(e) => {
+                    setSelectedPropertyId('');
+                    handleChange('hotel_name', e.target.value);
+                  }}
                   placeholder="e.g. Sri Venkateswara Residency"
                   className={inputClass(errors.hotel_name)}
                 />
               </Field>
 
-              <Field label="Hotel Phone Number" required error={errors.hotel_phone}>
+              <Field label="Hotel / Homestay Phone Number" required error={errors.hotel_phone}>
                 <input
                   type="tel"
                   value={form.hotel_phone}
-                  onChange={(e) => handleChange('hotel_phone', e.target.value)}
+                  onChange={(e) => {
+                    setSelectedPropertyId('');
+                    handleChange('hotel_phone', e.target.value);
+                  }}
                   placeholder="e.g. +91 877 224 5566"
                   className={inputClass(errors.hotel_phone)}
                 />
               </Field>
 
               <div className="sm:col-span-2">
-                <Field label="Hotel Address (Optional)">
+                <Field label="Hotel / Homestay Address (Optional)">
                   <input
                     type="text"
                     value={form.hotel_address}
-                    onChange={(e) => handleChange('hotel_address', e.target.value)}
+                    onChange={(e) => {
+                      setSelectedPropertyId('');
+                      handleChange('hotel_address', e.target.value);
+                    }}
                     placeholder="Street, Area, City"
                     className={inputClass()}
                   />
@@ -747,13 +854,16 @@ function SectionCard({ title, icon: Icon, children }) {
   );
 }
 
-function Field({ label, required, error, children }) {
+function Field({ label, required, error, hint, children }) {
   return (
     <label className="block">
-      <span className="block text-xs font-semibold text-[#3C4841] mb-1.5">
-        {label}
-        {required && <span className="text-[#DC2626] ml-0.5">*</span>}
-      </span>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1.5">
+        <span className="block text-xs font-semibold text-[#3C4841]">
+          {label}
+          {required && <span className="text-[#DC2626] ml-0.5">*</span>}
+        </span>
+        {hint && <span className="text-[11px] text-[#64726A]">{hint}</span>}
+      </div>
       {children}
       {error && <span className="block text-xs text-[#DC2626] mt-1">{error}</span>}
     </label>
