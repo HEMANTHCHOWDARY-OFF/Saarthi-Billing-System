@@ -35,6 +35,19 @@ export default function App() {
   const [globalError, setGlobalError] = useState('');
 
   useEffect(() => {
+    const handleWheel = () => {
+      if (
+        document.activeElement instanceof HTMLInputElement &&
+        document.activeElement.type === 'number'
+      ) {
+        document.activeElement.blur();
+      }
+    };
+    document.addEventListener('wheel', handleWheel, { capture: true, passive: true });
+    return () => document.removeEventListener('wheel', handleWheel, { capture: true });
+  }, []);
+
+  useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
