@@ -4,7 +4,9 @@ import { auth } from './firebase';
 import Header from './components/Header';
 import Login from './components/Login';
 import Dashboard from './components/Dashboard';
-import CreateReceiptForm from './components/CreateReceiptForm';
+import CreateReceiptForm, {
+  PENDING_MANUAL_OP_STORAGE_KEY,
+} from './components/CreateReceiptForm';
 import ReceiptPreview from './components/ReceiptPreview';
 import ReceiptHistory from './components/ReceiptHistory';
 import SaarthiLogo from './components/SaarthiLogo';
@@ -20,7 +22,20 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
 
-  const [activeTab, setActiveTab] = useState('dashboard'); // 'dashboard' | 'create' | 'history' | 'preview'
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem(PENDING_MANUAL_OP_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.status === 'uncertain' && parsed?.operationKey) {
+          return 'create';
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 'dashboard';
+  }); // 'dashboard' | 'create' | 'history' | 'preview'
   const [previousTab, setPreviousTab] = useState('dashboard');
   const [allReceipts, setAllReceipts] = useState([]);
   const [dbLoading, setDbLoading] = useState(true);
@@ -36,6 +51,8 @@ export default function App() {
   const [justCreated, setJustCreated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const [submissionOutcomeVersion, setSubmissionOutcomeVersion] = useState(0);
+  const [lastSubmissionOutcome, setLastSubmissionOutcome] = useState(null);
   const [globalError, setGlobalError] = useState('');
 
   useEffect(() => {
@@ -162,7 +179,7 @@ export default function App() {
     setActiveTab('create');
   }
 
-  async function handleSubmitReceipt(payload) {
+  async function handleSubmitReceipt(payload, meta = {}) {
     if (submitting) return;
     setSubmitting(true);
     setFormError('');
@@ -172,11 +189,20 @@ export default function App() {
         const res = await api.updateReceipt(editingReceipt.id, payload);
         saved = res.receipt;
       } else {
-        const res = await api.createReceipt(payload);
+        const res = await api.createReceipt(payload, {
+          idempotencyKey: meta.idempotencyKey,
+        });
         saved = res.receipt;
       }
       setEditingReceipt(null);
       setPreselectedProperty(null);
+      setLastSubmissionOutcome('succeeded');
+      setSubmissionOutcomeVersion((v) => v + 1);
+      try {
+        sessionStorage.removeItem(PENDING_MANUAL_OP_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
       setSelectedReceipt(saved);
       setJustCreated(true);
       setPreviousTab('dashboard');
@@ -187,6 +213,20 @@ export default function App() {
         console.error('PDF generation failed:', pdfErr);
       }
     } catch (err) {
+      const isDefinitiveReject =
+        err?.status === 400 ||
+        err?.status === 401 ||
+        err?.status === 403 ||
+        err?.status === 422;
+      setLastSubmissionOutcome(isDefinitiveReject ? 'definitive_reject' : 'uncertain');
+      setSubmissionOutcomeVersion((v) => v + 1);
+      if (isDefinitiveReject) {
+        try {
+          sessionStorage.removeItem(PENDING_MANUAL_OP_STORAGE_KEY);
+        } catch {
+          // ignore
+        }
+      }
       setFormError(err.message || 'Failed to save receipt.');
     } finally {
       setSubmitting(false);
@@ -297,6 +337,8 @@ export default function App() {
             editingReceipt={editingReceipt}
             properties={properties}
             preselectedProperty={preselectedProperty}
+            submissionOutcomeVersion={submissionOutcomeVersion}
+            lastSubmissionOutcome={lastSubmissionOutcome}
             onCancelEdit={() => {
               setEditingReceipt(null);
               setPreselectedProperty(null);

@@ -13,22 +13,23 @@ import {
   Trash2,
 } from 'lucide-react';
 import { calculateBillingSummary, formatINR } from '../utils/format';
+import { ROOM_TYPES as SHARED_ROOM_TYPES } from '../../shared/billing.js';
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
-const ROOM_TYPES = [
-  'Standard Non-AC',
-  'Standard AC',
-  'Deluxe AC',
-  'Super Deluxe',
-  'Family Suite',
-  'Dormitory',
-];
+const ROOM_TYPES = SHARED_ROOM_TYPES;
 
-function getInitialState(nextReceiptNumber = '') {
+function createOperationKey() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getInitialState() {
   const today = todayStr();
   return {
-    receipt_number: nextReceiptNumber,
+    receipt_number: '',
     receipt_date: today,
     customer_name: '',
     customer_phone: '',
@@ -55,24 +56,71 @@ function getInitialState(nextReceiptNumber = '') {
   };
 }
 
+export const PENDING_MANUAL_OP_STORAGE_KEY = 'saarthi_pending_manual_op_v1';
+
+function readPendingManualOp() {
+  try {
+    const raw = sessionStorage.getItem(PENDING_MANUAL_OP_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.status === 'uncertain' && parsed.operationKey && parsed.form) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writePendingManualOp(record) {
+  try {
+    if (!record) {
+      sessionStorage.removeItem(PENDING_MANUAL_OP_STORAGE_KEY);
+    } else {
+      sessionStorage.setItem(PENDING_MANUAL_OP_STORAGE_KEY, JSON.stringify(record));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export default function CreateReceiptForm({
   nextReceiptNumber,
   editingReceipt,
   properties = [],
   preselectedProperty = null,
+  submissionOutcomeVersion = 0,
+  lastSubmissionOutcome = null,
   onCancelEdit,
   onSubmit,
   submitting,
   errorMessage,
 }) {
-  const [form, setForm] = useState(() =>
-    editingReceipt
-      ? hydrateEditState(editingReceipt)
-      : applyPropertyToForm(getInitialState(nextReceiptNumber), preselectedProperty)
+  const [pendingRecovery, setPendingRecovery] = useState(() =>
+    editingReceipt || preselectedProperty ? null : readPendingManualOp()
   );
-  const [selectedPropertyId, setSelectedPropertyId] = useState(
-    () => preselectedProperty?.id || ''
-  );
+  const [form, setForm] = useState(() => {
+    if (editingReceipt) return hydrateEditState(editingReceipt);
+    if (!preselectedProperty) {
+      const pending = readPendingManualOp();
+      if (pending) return pending.form;
+    }
+    return applyPropertyToForm(getInitialState(), preselectedProperty);
+  });
+  const [selectedPropertyId, setSelectedPropertyId] = useState(() => {
+    if (!editingReceipt && !preselectedProperty) {
+      const pending = readPendingManualOp();
+      if (pending) return pending.selectedPropertyId || '';
+    }
+    return preselectedProperty?.id || '';
+  });
+  const [operationKey, setOperationKey] = useState(() => {
+    if (!editingReceipt && !preselectedProperty) {
+      const pending = readPendingManualOp();
+      if (pending) return pending.operationKey;
+    }
+    return createOperationKey();
+  });
   const [errors, setErrors] = useState({});
 
   function applyPropertyToForm(baseForm, property) {
@@ -119,21 +167,36 @@ export default function CreateReceiptForm({
       );
       setSelectedPropertyId(matched?.id || '');
     } else if (preselectedProperty) {
+      writePendingManualOp(null);
+      setPendingRecovery(null);
       setForm((prev) => ({
         ...prev,
-        receipt_number: nextReceiptNumber || prev.receipt_number,
+        receipt_number: '',
         hotel_name: preselectedProperty.name || '',
         hotel_phone: preselectedProperty.phone || '',
         hotel_address: preselectedProperty.address || '',
       }));
       setSelectedPropertyId(preselectedProperty.id || '');
+      setOperationKey(createOperationKey());
     } else {
       setForm((prev) => ({
         ...prev,
-        receipt_number: nextReceiptNumber || prev.receipt_number,
+        receipt_number: '',
       }));
     }
-  }, [editingReceipt, nextReceiptNumber, preselectedProperty]);
+  }, [editingReceipt, preselectedProperty]);
+
+  useEffect(() => {
+    if (!submissionOutcomeVersion || !lastSubmissionOutcome) return;
+    if (lastSubmissionOutcome === 'definitive_reject' || lastSubmissionOutcome === 'succeeded') {
+      writePendingManualOp(null);
+      setPendingRecovery(null);
+    } else if (lastSubmissionOutcome === 'uncertain') {
+      setPendingRecovery((prev) =>
+        prev ? { ...prev } : readPendingManualOp()
+      );
+    }
+  }, [submissionOutcomeVersion, lastSubmissionOutcome]);
 
   const savedHotels = useMemo(
     () => properties.filter((p) => p.type !== 'Homestay'),
@@ -144,8 +207,19 @@ export default function CreateReceiptForm({
     [properties]
   );
 
+  function markFormMutated() {
+    if (pendingRecovery) {
+      setPendingRecovery((prev) =>
+        prev ? { ...prev, modifiedAfterUncertain: true } : prev
+      );
+      return;
+    }
+    setOperationKey(createOperationKey());
+  }
+
   function handleSelectProperty(propertyId) {
     setSelectedPropertyId(propertyId);
+    markFormMutated();
     if (!propertyId) return;
     const chosen = properties.find((p) => p.id === propertyId);
     if (!chosen) return;
@@ -192,6 +266,7 @@ export default function CreateReceiptForm({
 
   function handleChange(field, value) {
     setForm((prev) => ({ ...prev, [field]: value }));
+    markFormMutated();
     if (errors[field]) {
       setErrors((prev) => {
         const copy = { ...prev };
@@ -216,6 +291,7 @@ export default function CreateReceiptForm({
       const num = Number(value);
       if (Number.isNaN(num) || num < 0) return;
     }
+    markFormMutated();
     setForm((prev) => {
       const nextRooms = prev.rooms.map((item, idx) =>
         idx === index ? { ...item, [key]: value } : item
@@ -225,6 +301,7 @@ export default function CreateReceiptForm({
   }
 
   function handleAddRoom() {
+    markFormMutated();
     setForm((prev) => ({
       ...prev,
       rooms: [...prev.rooms, { room_type: 'Deluxe AC', count: '1', charge: '' }],
@@ -232,6 +309,7 @@ export default function CreateReceiptForm({
   }
 
   function handleRemoveRoom(index) {
+    markFormMutated();
     setForm((prev) => {
       if (prev.rooms.length <= 1) return prev;
       return { ...prev, rooms: prev.rooms.filter((_, idx) => idx !== index) };
@@ -273,35 +351,94 @@ export default function CreateReceiptForm({
     return Object.keys(next).length === 0;
   }
 
-  function handleFormSubmit(e) {
-    e.preventDefault();
-    if (!validate()) return;
-
-    const normalizedRooms = form.rooms.map((r) => ({
+  function buildNormalizedSubmitPayload(sourceForm) {
+    const normalizedRooms = sourceForm.rooms.map((r) => ({
       room_type: r.room_type || 'Standard',
       count: Math.max(1, parseInt(r.count, 10) || 1),
       charge: r.charge === '' ? null : Math.max(0, Number(r.charge) || 0),
     }));
+    const roomsCount = normalizedRooms.reduce((sum, r) => sum + r.count, 0);
+    const computedRoomCharges = hasPerRoomCharges
+      ? Math.round(
+          (normalizedRooms.reduce(
+            (sum, r) => sum + r.count * Math.max(0, Number(r.charge) || 0),
+            0
+          ) +
+            Number.EPSILON) *
+            100
+        ) / 100
+      : Math.max(0, Number(sourceForm.room_charges) || 0);
 
-    onSubmit({
-      ...form,
-      num_guests: Number(form.num_guests) || 1,
+    return {
+      ...sourceForm,
+      num_guests: Number(sourceForm.num_guests) || 1,
       rooms: normalizedRooms,
-      num_rooms: totalRoomsCount,
+      num_rooms: roomsCount,
       room_type: normalizedRooms.map((r) => `${r.count}x ${r.room_type}`).join(', '),
-      room_charges: effectiveRoomCharges,
-      food_charges: Number(form.food_charges) || 0,
-      service_charges: Number(form.service_charges) || 0,
-      other_charges: Number(form.other_charges) || 0,
-      discount: Number(form.discount) || 0,
-      advance_amount: Number(form.advance_amount) || 0,
-      earning_amount: Number(form.earning_amount) || 0,
+      room_charges: computedRoomCharges,
+      food_charges: Number(sourceForm.food_charges) || 0,
+      service_charges: Number(sourceForm.service_charges) || 0,
+      other_charges: Number(sourceForm.other_charges) || 0,
+      discount: Number(sourceForm.discount) || 0,
+      advance_amount: Number(sourceForm.advance_amount) || 0,
+      earning_amount: Number(sourceForm.earning_amount) || 0,
+    };
+  }
+
+  function handleFormSubmit(e) {
+    e.preventDefault();
+    if (!editingReceipt && pendingRecovery?.modifiedAfterUncertain) {
+      return;
+    }
+    if (!validate()) return;
+
+    const payload = buildNormalizedSubmitPayload(form);
+    if (!editingReceipt) {
+      const pendingRecord = {
+        operationKey,
+        form,
+        selectedPropertyId,
+        status: 'uncertain',
+        modifiedAfterUncertain: false,
+        updatedAt: new Date().toISOString(),
+      };
+      writePendingManualOp(pendingRecord);
+      setPendingRecovery(pendingRecord);
+    }
+
+    onSubmit(payload, { idempotencyKey: operationKey });
+  }
+
+  function handleRetryPendingOriginal() {
+    if (!pendingRecovery || submitting) return;
+    const restoredForm = pendingRecovery.form;
+    setForm(restoredForm);
+    setSelectedPropertyId(pendingRecovery.selectedPropertyId || '');
+    setOperationKey(pendingRecovery.operationKey);
+    const updatedPending = {
+      ...pendingRecovery,
+      modifiedAfterUncertain: false,
+      updatedAt: new Date().toISOString(),
+    };
+    writePendingManualOp(updatedPending);
+    setPendingRecovery(updatedPending);
+    onSubmit(buildNormalizedSubmitPayload(restoredForm), {
+      idempotencyKey: pendingRecovery.operationKey,
     });
   }
 
+  function handleDiscardPendingRecovery() {
+    writePendingManualOp(null);
+    setPendingRecovery(null);
+    setOperationKey(createOperationKey());
+  }
+
   function handleReset() {
-    setForm(getInitialState(nextReceiptNumber));
+    writePendingManualOp(null);
+    setPendingRecovery(null);
+    setForm(getInitialState());
     setSelectedPropertyId('');
+    setOperationKey(createOperationKey());
     setErrors({});
   }
 
@@ -343,6 +480,46 @@ export default function CreateReceiptForm({
         <div className="rounded-2xl bg-[#FEE2E2] border border-[#FECACA] px-4 py-3 flex items-center gap-2.5 text-sm text-[#991B1B]">
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {!editingReceipt && pendingRecovery && (
+        <div className="rounded-2xl bg-[#FEF3C7] border border-[#FDE68A] p-4 space-y-3 text-sm text-[#92400E]">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#D97706]" />
+            <div>
+              <p className="font-bold">
+                {pendingRecovery.modifiedAfterUncertain
+                  ? 'Form edited after an uncertain submission'
+                  : 'Previous receipt submission status is uncertain'}
+              </p>
+              <p className="text-xs mt-1">
+                {pendingRecovery.modifiedAfterUncertain
+                  ? 'To prevent creating a duplicate receipt if the previous request succeeded, the operation key was preserved. Restore & retry the original submission, or confirm in Receipt History before starting a new operation.'
+                  : 'The previous request did not confirm whether the receipt was created (e.g., network timeout or page refresh). Retrying uses the same operation key to avoid duplicates.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleRetryPendingOriginal}
+              className="px-3.5 py-2 rounded-xl bg-[#16422C] hover:bg-[#103221] disabled:opacity-60 text-white text-xs font-semibold cursor-pointer"
+            >
+              {pendingRecovery.modifiedAfterUncertain
+                ? 'Restore & Retry Original Submission'
+                : 'Retry Pending Submission'}
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={handleDiscardPendingRecovery}
+              className="px-3.5 py-2 rounded-xl border border-[#D97706]/40 bg-white hover:bg-[#FAF8F2] text-[#92400E] text-xs font-semibold cursor-pointer"
+            >
+              Confirm Not Created — Start New Operation
+            </button>
+          </div>
         </div>
       )}
 
@@ -706,10 +883,14 @@ export default function CreateReceiptForm({
           {/* 5. Additional Details */}
           <SectionCard title="Additional Details" icon={FileText}>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Receipt Number">
+              <Field
+                label="Receipt Number"
+                hint={editingReceipt ? undefined : 'Assigned atomically on save'}
+              >
                 <input
                   type="text"
-                  value={form.receipt_number}
+                  value={editingReceipt ? form.receipt_number : ''}
+                  placeholder={editingReceipt ? '' : 'Auto-assigned on save (SG-YYYYMM-XXXX)'}
                   readOnly
                   className={`${inputClass()} bg-[#F4F3EE] font-mono text-[#4B5850] cursor-not-allowed`}
                 />
@@ -815,7 +996,7 @@ export default function CreateReceiptForm({
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || (!editingReceipt && Boolean(pendingRecovery?.modifiedAfterUncertain))}
                 className="w-full mt-2 inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-[#16422C] hover:bg-[#103221] disabled:opacity-60 text-white font-bold text-sm shadow-sm transition-colors cursor-pointer"
               >
                 {submitting ? (

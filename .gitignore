@@ -19,3 +19,15 @@ npm-debug.log*
 # OS / Editor
 .DS_Store
 Thumbs.db
+
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Firebase service account credentials
+*firebase-adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
+*saarthi-billing-api*.json

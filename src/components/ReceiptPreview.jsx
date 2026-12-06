@@ -355,7 +355,7 @@ export default function ReceiptPreview({
             <div className="space-y-3 pt-2">
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span className="px-3 py-1 rounded-full bg-[#F4F3EE] border border-[#E2DFD5] font-semibold text-[#3C4841]">
-                  Payment Method: {receipt.payment_method}
+                  Payment Method: {receipt.payment_method || (receipt.source === 'admin_api' ? 'Not Paid' : 'Cash')}
                 </span>
                 <StatusBadge status={receipt.payment_status} />
               </div>

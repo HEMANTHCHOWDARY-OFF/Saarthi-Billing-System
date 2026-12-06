@@ -11,7 +11,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { calculateBillingSummary } from './format';
+import { constructReceiptData } from '../../shared/billing.js';
 
 const RECEIPTS_COLLECTION = 'receipts';
 const PROPERTIES_COLLECTION = 'properties';
@@ -53,78 +53,10 @@ function requireAuth() {
   }
 }
 
-function normalizeRooms(rooms) {
-  if (!Array.isArray(rooms)) return [];
-  return rooms
-    .map((r) => ({
-      room_type: String(r.room_type || '').trim(),
-      count: Math.max(1, parseInt(r.count, 10) || 1),
-      charge:
-        r.charge === '' || r.charge === null || r.charge === undefined
-          ? null
-          : Math.max(0, Number(r.charge) || 0),
-    }))
-    .filter((r) => r.room_type || r.count);
-}
-
 function buildReceiptData(id, payload, existing = null) {
-  const now = new Date().toISOString();
-  const merged = existing ? { ...existing, ...payload } : payload;
-  const summary = calculateBillingSummary(merged);
-  const rooms =
-    payload.rooms !== undefined
-      ? normalizeRooms(payload.rooms)
-      : normalizeRooms(existing?.rooms || []);
-
-  const numRooms =
-    rooms.length > 0
-      ? rooms.reduce((sum, r) => sum + r.count, 0)
-      : merged.num_rooms === '' || merged.num_rooms === null || merged.num_rooms === undefined
-      ? null
-      : Math.max(1, parseInt(merged.num_rooms, 10) || 1);
-
-  const roomTypeSummary =
-    rooms.length > 0
-      ? rooms.map((r) => `${r.count}x ${r.room_type || 'Room'}`).join(', ')
-      : String(merged.room_type || '').trim();
-
-  return {
-    id,
-    receipt_number: String(merged.receipt_number || '').trim(),
-    receipt_date: merged.receipt_date || now.slice(0, 10),
-    customer_name: String(merged.customer_name || '').trim(),
-    customer_phone: String(merged.customer_phone || '').trim(),
-    num_guests: Math.max(1, parseInt(merged.num_guests, 10) || 1),
-    customer_address: String(merged.customer_address || '').trim(),
-    hotel_name: String(merged.hotel_name || '').trim(),
-    hotel_phone: String(merged.hotel_phone || '').trim(),
-    hotel_address: String(merged.hotel_address || '').trim(),
-    hotel_gst: '',
-    checkin_date: merged.checkin_date || '',
-    checkin_time: merged.checkin_time || '',
-    checkout_date: merged.checkout_date || '',
-    checkout_time: merged.checkout_time || '',
-    num_rooms: numRooms,
-    room_type: roomTypeSummary,
-    rooms,
-    room_charges: summary.roomCharges,
-    food_charges: summary.foodCharges,
-    service_charges: summary.serviceCharges,
-    other_charges: summary.otherCharges,
-    discount: summary.discount,
-    gst_percent: 0,
-    gst_amount: 0,
-    subtotal: summary.subtotal,
-    total_amount: summary.totalAmount,
-    advance_amount: summary.advanceAmount,
-    balance_due: summary.balanceDue,
-    earning_amount: Math.max(0, round2(Number(merged.earning_amount) || 0)),
-    payment_method: merged.payment_method || 'Cash',
-    payment_status: merged.payment_status || 'Paid',
-    notes: String(merged.notes || '').trim(),
-    created_at: existing?.created_at || now,
-    updated_at: now,
-  };
+  return constructReceiptData(id, payload, existing, {
+    preserveEmptyPaymentMethod: existing?.source === 'admin_api',
+  });
 }
 
 export function nextReceiptNumberFromList(receipts) {
@@ -238,31 +170,46 @@ export const api = {
     return { receipts: filterReceipts(all, { search, status, date }) };
   },
 
-  createReceipt: async (payload) => {
+  createReceipt: async (payload, options = {}) => {
     requireAuth();
-    let receiptNumber = String(payload.receipt_number || '').trim();
-    if (!receiptNumber) {
-      const next = await api.getNextReceiptNumber();
-      receiptNumber = next.receiptNumber;
-    } else {
-      const dupQuery = query(
-        collection(db, RECEIPTS_COLLECTION),
-        where('receipt_number', '==', receiptNumber)
-      );
-      const dupSnap = await getDocs(dupQuery);
-      if (!dupSnap.empty) {
-        throw new Error(`Receipt number ${receiptNumber} already exists.`);
-      }
-    }
+    const idToken = await auth.currentUser.getIdToken();
+    const idempotencyKey =
+      options.idempotencyKey ||
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `manual-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 
-    const docRef = doc(collection(db, RECEIPTS_COLLECTION));
-    const receipt = buildReceiptData(docRef.id, {
-      ...payload,
-      receipt_number: receiptNumber,
+    const response = await fetch('/api/manual/receipts', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: JSON.stringify(payload),
     });
 
-    await setDoc(docRef, receipt);
-    return { receipt };
+    let data = null;
+    try {
+      data = await response.json();
+    } catch {
+      data = null;
+    }
+
+    if (!response.ok || !data?.receipt) {
+      const err = new Error(
+        data?.message || data?.error || 'Failed to save receipt. Please try again.'
+      );
+      err.code = data?.code;
+      err.status = response.status;
+      err.fieldErrors = data?.field_errors;
+      throw err;
+    }
+
+    return {
+      receipt: data.receipt,
+      replayed: Boolean(data.replayed),
+    };
   },
 
   updateReceipt: async (id, payload) => {

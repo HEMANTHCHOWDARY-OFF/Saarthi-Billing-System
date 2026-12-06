@@ -2,13 +2,38 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Only authenticated users (created in Firebase Auth console) can read or write receipts and properties.
+    // Receipts:
+    // - Direct client creation is disabled once /api/manual/receipts is deployed so
+    //   all receipt numbers are allocated atomically on the server.
+    // - Authenticated billing users can read, edit, and delete receipts, while
+    //   receipt identifiers and external integration associations remain immutable.
     match /receipts/{receiptId} {
+      allow read, delete: if request.auth != null;
+      allow create: if false;
+      allow update: if request.auth != null
+        && request.resource.data.get('id', null) == resource.data.get('id', null)
+        && request.resource.data.get('receipt_number', null) == resource.data.get('receipt_number', null)
+        && request.resource.data.get('created_at', null) == resource.data.get('created_at', null)
+        && request.resource.data.get('external_booking_id', null) == resource.data.get('external_booking_id', null)
+        && request.resource.data.get('external_source', null) == resource.data.get('external_source', null)
+        && request.resource.data.get('idempotency_key', null) == resource.data.get('idempotency_key', null)
+        && request.resource.data.get('source', null) == resource.data.get('source', null)
+        && request.resource.data.get('property_id', null) == resource.data.get('property_id', null);
+    }
+
+    // Partner Hotels & Homestays directory (authenticated billing users only)
+    match /properties/{propertyId} {
       allow read, write: if request.auth != null;
     }
 
-    match /properties/{propertyId} {
-      allow read, write: if request.auth != null;
+    // Authoritative monthly counters (Firebase Admin SDK only; blocked for clients)
+    match /receipt_counters/{counterId} {
+      allow read, write: if false;
+    }
+
+    // Authoritative idempotency records (Firebase Admin SDK only; blocked for clients)
+    match /idempotency_records/{recordId} {
+      allow read, write: if false;
     }
 
     // Deny all other collections by default.
