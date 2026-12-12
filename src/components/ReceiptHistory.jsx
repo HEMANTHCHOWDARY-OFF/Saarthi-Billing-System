@@ -16,6 +16,7 @@ import StatusBadge from './StatusBadge';
 
 export default function ReceiptHistory({
   receipts,
+  hotelOptions = [],
   loading,
   filters,
   onFilterChange,
@@ -98,8 +99,8 @@ export default function ReceiptHistory({
 
       {/* Search & Filters */}
       <div className="bg-white rounded-3xl border border-[#EAE6DC] shadow-sm p-4 sm:p-5">
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          <div className="sm:col-span-6 relative">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+          <div className="sm:col-span-2 lg:col-span-4 relative">
             <Search className="w-4 h-4 text-[#7B8780] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -110,34 +111,76 @@ export default function ReceiptHistory({
             />
           </div>
 
-          <div className="sm:col-span-3">
+          <div className="lg:col-span-2">
             <select
               value={filters.status}
               onChange={(e) => onFilterChange({ ...filters, status: e.target.value })}
               aria-label="Filter by payment status"
               className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCD8CD] text-sm bg-white focus:outline-none focus:border-[#16422C]"
             >
-              <option value="All">All Statuses</option>
+              <option value="All">All Payment Status</option>
               <option value="Paid">Paid</option>
               <option value="Partial">Partial</option>
               <option value="Pending">Pending</option>
             </select>
           </div>
 
-          <div className="sm:col-span-3 flex items-center gap-2">
+          <div className="lg:col-span-2">
+            <select
+              value={filters.stayStatus || 'All'}
+              onChange={(e) => onFilterChange({ ...filters, stayStatus: e.target.value })}
+              aria-label="Filter by stay status"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCD8CD] text-sm bg-white focus:outline-none focus:border-[#16422C]"
+            >
+              <option value="All">All Stay Status</option>
+              <option value="checked_out">Checked Out</option>
+              <option value="checked_in">Checked In (Ongoing)</option>
+              <option value="upcoming">Upcoming Check-in</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
+            <select
+              value={filters.hotel || 'All'}
+              onChange={(e) => onFilterChange({ ...filters, hotel: e.target.value })}
+              aria-label="Filter by hotel name"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCD8CD] text-sm bg-white focus:outline-none focus:border-[#16422C]"
+            >
+              <option value="All">All Hotels</option>
+              {hotelOptions.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="sm:col-span-2 lg:col-span-2 flex items-center gap-2">
             <input
               type="date"
               value={filters.date}
               onChange={(e) => onFilterChange({ ...filters, date: e.target.value })}
               aria-label="Filter by receipt date"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCD8CD] text-sm bg-white focus:outline-none focus:border-[#16422C]"
+              className="w-full min-w-0 px-3 py-2.5 rounded-xl border border-[#DCD8CD] text-sm bg-white focus:outline-none focus:border-[#16422C]"
             />
-            {(filters.search || filters.status !== 'All' || filters.date) && (
+            {(filters.search ||
+              filters.status !== 'All' ||
+              (filters.stayStatus && filters.stayStatus !== 'All') ||
+              (filters.hotel && filters.hotel !== 'All') ||
+              filters.date) && (
               <button
                 type="button"
-                onClick={() => onFilterChange({ search: '', status: 'All', date: '' })}
+                onClick={() =>
+                  onFilterChange({
+                    search: '',
+                    status: 'All',
+                    stayStatus: 'All',
+                    hotel: 'All',
+                    date: '',
+                  })
+                }
                 title="Clear filters"
-                className="p-2.5 rounded-xl border border-[#DCD8CD] hover:bg-[#F4F3EE] text-[#4B5850] cursor-pointer"
+                className="p-2.5 shrink-0 rounded-xl border border-[#DCD8CD] hover:bg-[#F4F3EE] text-[#4B5850] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

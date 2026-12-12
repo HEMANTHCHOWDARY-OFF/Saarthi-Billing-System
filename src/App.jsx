@@ -29,7 +29,13 @@ export default function App() {
   const [propertiesError, setPropertiesError] = useState('');
   const [preselectedProperty, setPreselectedProperty] = useState(null);
 
-  const [filters, setFilters] = useState({ search: '', status: 'All', date: '' });
+  const [filters, setFilters] = useState({
+    search: '',
+    status: 'All',
+    stayStatus: 'All',
+    hotel: 'All',
+    date: '',
+  });
 
   const [editingReceipt, setEditingReceipt] = useState(null);
   const [selectedReceipt, setSelectedReceipt] = useState(null);
@@ -121,6 +127,37 @@ export default function App() {
     () => nextReceiptNumberFromList(allReceipts),
     [allReceipts]
   );
+  const hotelOptions = useMemo(() => {
+    const byKey = new Map();
+    const normalize = (s) => (s || '').trim().replace(/\s+/g, ' ');
+
+    // Prefer saved property casing when available
+    for (const p of properties) {
+      const clean = normalize(p.name);
+      if (clean) {
+        byKey.set(clean.toLowerCase(), clean);
+      }
+    }
+
+    for (const r of allReceipts) {
+      const clean = normalize(r.hotel_name);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, clean);
+      } else {
+        const existing = byKey.get(key);
+        const existingUpper = (existing.match(/[A-Z]/g) || []).length;
+        const cleanUpper = (clean.match(/[A-Z]/g) || []).length;
+        // Prefer the variant with cleaner Title/proper capitalization (not all-lowercase)
+        if (existingUpper < cleanUpper && !properties.some((p) => normalize(p.name).toLowerCase() === key)) {
+          byKey.set(key, clean);
+        }
+      }
+    }
+
+    return Array.from(byKey.values()).sort((a, b) => a.localeCompare(b));
+  }, [allReceipts, properties]);
   const receipts = useMemo(
     () => filterReceipts(allReceipts, filters),
     [allReceipts, filters]
@@ -278,6 +315,7 @@ export default function App() {
         {activeTab === 'dashboard' && (
           <Dashboard
             stats={stats}
+            receipts={allReceipts}
             loading={dbLoading}
             properties={properties}
             propertiesLoading={propertiesLoading}
@@ -311,6 +349,7 @@ export default function App() {
         {activeTab === 'history' && (
           <ReceiptHistory
             receipts={receipts}
+            hotelOptions={hotelOptions}
             loading={dbLoading}
             filters={filters}
             onFilterChange={setFilters}

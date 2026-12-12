@@ -145,8 +145,30 @@ export function nextReceiptNumberFromList(receipts) {
   return `${prefix}${String(nextSeq).padStart(4, '0')}`;
 }
 
+function getLocalTodayISO() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function computeStatsFromReceipts(all) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalTodayISO();
+  let totalEarnings = 0;
+  let totalEarningsReceived = 0;
+  let totalEarningsPending = 0;
+
+  for (const r of all) {
+    const earning = Number(r.earning_amount) || 0;
+    totalEarnings += earning;
+    if (r.checkout_date && r.checkout_date <= today) {
+      totalEarningsReceived += earning;
+    } else {
+      totalEarningsPending += earning;
+    }
+  }
+
   return {
     totalReceipts: all.length,
     todaysReceipts: all.filter((r) => r.receipt_date === today).length,
@@ -159,14 +181,33 @@ export function computeStatsFromReceipts(all) {
     totalAmountPending: round2(
       all.reduce((sum, r) => sum + (Number(r.balance_due) || 0), 0)
     ),
-    totalEarnings: round2(
-      all.reduce((sum, r) => sum + (Number(r.earning_amount) || 0), 0)
-    ),
+    totalEarnings: round2(totalEarnings),
+    totalEarningsReceived: round2(totalEarningsReceived),
+    totalEarningsPending: round2(totalEarningsPending),
     recentReceipts: all.slice(0, 6),
   };
 }
 
-export function filterReceipts(list, { search = '', status = '', date = '' } = {}) {
+export function getStayStatus(receipt, today = getLocalTodayISO()) {
+  const checkin = receipt?.checkin_date || '';
+  const checkout = receipt?.checkout_date || '';
+
+  if (checkout && checkout <= today) {
+    return 'checked_out';
+  }
+  if (checkin && checkin > today) {
+    return 'upcoming';
+  }
+  if (checkin && checkin <= today && (!checkout || checkout > today)) {
+    return 'checked_in';
+  }
+  return '';
+}
+
+export function filterReceipts(
+  list,
+  { search = '', status = '', stayStatus = '', hotel = '', date = '' } = {}
+) {
   let filtered = list;
   if (search.trim()) {
     const q = search.trim().toLowerCase();
@@ -180,6 +221,16 @@ export function filterReceipts(list, { search = '', status = '', date = '' } = {
   }
   if (status && status !== 'All') {
     filtered = filtered.filter((r) => r.payment_status === status);
+  }
+  if (stayStatus && stayStatus !== 'All') {
+    const today = getLocalTodayISO();
+    filtered = filtered.filter((r) => getStayStatus(r, today) === stayStatus);
+  }
+  if (hotel && hotel !== 'All') {
+    const target = hotel.trim().replace(/\s+/g, ' ').toLowerCase();
+    filtered = filtered.filter(
+      (r) => (r.hotel_name || '').trim().replace(/\s+/g, ' ').toLowerCase() === target
+    );
   }
   if (date) {
     filtered = filtered.filter((r) => r.receipt_date === date);

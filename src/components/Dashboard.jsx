@@ -22,9 +22,11 @@ import {
 } from 'lucide-react';
 import { formatDate, formatINR, getGreeting } from '../utils/format';
 import StatusBadge from './StatusBadge';
+import EarningsCharts from './EarningsCharts';
 
 export default function Dashboard({
   stats,
+  receipts = [],
   loading,
   properties = [],
   propertiesLoading = false,
@@ -106,7 +108,7 @@ export default function Dashboard({
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
         <StatCard
           label="Total Receipts Generated"
           value={loading ? '...' : String(stats.totalReceipts)}
@@ -117,7 +119,9 @@ export default function Dashboard({
         <StatCard
           label="Today's Receipts"
           value={loading ? '...' : String(stats.todaysReceipts)}
-          subtitle={`Generated on ${formatDate(new Date().toISOString().slice(0, 10))}`}
+          subtitle={`Generated on ${formatDate(
+            `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}-${String(new Date().getDate()).padStart(2, '0')}`
+          )}`}
           icon={CalendarCheck}
           accent="amber"
         />
@@ -127,6 +131,13 @@ export default function Dashboard({
           subtitle="Cumulative billed value"
           icon={IndianRupee}
           accent="dark"
+        />
+        <StatCard
+          label="Total Earnings"
+          value={loading ? '...' : formatINR(stats.totalEarnings)}
+          subtitle="Cumulative recorded earnings"
+          icon={TrendingUp}
+          accent="green"
         />
         <StatCard
           label="Total Amount Received"
@@ -143,13 +154,23 @@ export default function Dashboard({
           accent="amber"
         />
         <StatCard
-          label="Total Earnings"
-          value={loading ? '...' : formatINR(stats.totalEarnings)}
-          subtitle="Cumulative recorded earnings"
-          icon={TrendingUp}
+          label="Total Earnings Received"
+          value={loading ? '...' : formatINR(stats.totalEarningsReceived)}
+          subtitle="Checked out on or before today"
+          icon={CheckCircle2}
           accent="green"
         />
+        <StatCard
+          label="Total Earnings Pending"
+          value={loading ? '...' : formatINR(stats.totalEarningsPending)}
+          subtitle="Check-out date after today"
+          icon={Clock}
+          accent="amber"
+        />
       </div>
+
+      {/* Earnings Trend Graphs */}
+      <EarningsCharts receipts={receipts} loading={loading} />
 
       {/* Hotels & Homestays Directory */}
       <div className="bg-white rounded-3xl border border-[#EAE6DC] shadow-sm overflow-hidden">
